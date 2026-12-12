@@ -113,9 +113,20 @@ def fetch_sessions():
                 "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
             )
         )
-        page.goto(URL, wait_until="domcontentloaded", timeout=60_000)
+        resp = page.goto(URL, wait_until="domcontentloaded", timeout=60_000)
         page.wait_for_timeout(2000)
         sessions = page.evaluate(EXTRACT_JS)
+        if sessions is None:
+            # Print what the site actually returned, so the cause shows in the log
+            html = page.content()
+            body = page.evaluate("() => (document.body ? document.body.innerText : '')")
+            print("---- page diagnostics ----")
+            print("HTTP status:", resp.status if resp else "no response")
+            print("final URL:  ", page.url)
+            print("title:      ", page.title())
+            print("HTML length:", len(html), "| has __NEXT_DATA__:", "__NEXT_DATA__" in html)
+            print("page text:  ", " ".join(body.split())[:400])
+            print("--------------------------")
         browser.close()
     if sessions is None:
         return None
@@ -158,7 +169,7 @@ def send_mail(subject: str, body: str, to: list[str] | None = None) -> None:
     to = to or EMAIL_TO
     if not SMTP_PASSWORD:
         print(f"!! GMAIL_APP_PASSWORD not set – email to {to} not sent. Message:\n" + body)
-        return
+        raise SystemExit(1)   # make the GitHub run fail (red cross)
     msg = EmailMessage()
     msg["From"], msg["Subject"] = EMAIL_FROM, subject
     msg["To"] = EMAIL_FROM          # recipients go in Bcc so they don't see each other
@@ -167,6 +178,10 @@ def send_mail(subject: str, body: str, to: list[str] | None = None) -> None:
     with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT) as s:
         s.login(EMAIL_FROM, SMTP_PASSWORD)
         s.send_message(msg)
+    print(f"   mail sent to {len(to)} address(es): {subject}")
+
+
+failed = [False]
 
 
 def check_once() -> None:
@@ -176,6 +191,8 @@ def check_once() -> None:
 
     if sessions is None:
         print(f"[{stamp}] couldn't read show data from the page")
+        if "--once" in sys.argv:
+            failed[0] = True
         if state is not None and not state.get("_warned"):
             send_mail(
                 "District watcher: can't read the page",
@@ -267,6 +284,8 @@ def main() -> None:
 
     if "--once" in sys.argv:
         check_once()
+        if failed[0]:
+            sys.exit(1)
         return
 
     print(f"Watching every {CHECK_EVERY_MINUTES} min. Ctrl+C to stop.")
